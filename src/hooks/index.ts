@@ -7,13 +7,12 @@ export const useConnection = () =>
       state.accountInfo.loginStatus === 'connected'
   )
 
-export const useTradingStats = () => {
-  const strategy = useStore((state) => state.dCircleEvenOdd)
+export const useRecorderStats = () => {
+  const recorder = useStore((state) => state.recorder)
   return {
-    totalTrades: strategy.totalTrades,
-    wins: strategy.totalWins,
-    losses: strategy.totalLosses,
-    winRate: strategy.totalTrades ? ((strategy.totalWins / strategy.totalTrades) * 100).toFixed(2) : '0.00',
-    totalProfit: strategy.sessionProfit,
+    status: recorder.status,
+    scanning: recorder.scanning,
+    totalRecords: recorder.totalRecords,
+    recordsPerMarket: recorder.recordsPerMarket,
   }
 }

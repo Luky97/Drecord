@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react'
 import { useStore } from '@store/index'
-import DerivWebSocketService from '@api/DerivWebSocketService'
+import DerivWebSocketClient from '@api/DerivWebSocketClient'
 
 interface WelcomeScreenProps {
-  onConnect: (service: DerivWebSocketService) => void
+  onConnect: (service: DerivWebSocketClient) => void
 }
 
 export const WelcomeScreen = ({ onConnect }: WelcomeScreenProps) => {
@@ -18,19 +18,19 @@ export const WelcomeScreen = ({ onConnect }: WelcomeScreenProps) => {
   const handleConnect = async () => {
     const cleanAppId = appId.trim()
     const cleanToken = apiToken.trim()
-    if (!cleanAppId || !cleanToken) {
-      setError('Enter both Deriv App ID and API token.')
+    if (!cleanAppId) {
+      setError('Enter your Deriv App ID.')
       return
     }
 
     setLoading(true)
     setError('')
 
-    const service = new DerivWebSocketService(cleanAppId, cleanToken)
+    const service = new DerivWebSocketClient(cleanAppId, cleanToken || undefined)
     const connected = await service.connect()
 
     if (connected) {
-      setDerivConfig({ appId: cleanAppId, apiToken: cleanToken })
+      setDerivConfig({ appId: cleanAppId, apiToken: cleanToken || undefined })
       setShowWelcomeScreen(false)
       onConnect(service)
     } else {
@@ -45,8 +45,8 @@ export const WelcomeScreen = ({ onConnect }: WelcomeScreenProps) => {
       <div className="w-full max-w-md">
         <div className="glass-glow rounded-2xl p-8 border-2 border-neon-blue/30">
           <div className="text-center mb-8">
-            <h1 className="text-4xl font-bold mb-2 neon-text">DERIV DIGIT</h1>
-            <p className="text-neon-cyan text-sm tracking-widest">STRONG TIME POSITION</p>
+            <h1 className="text-4xl font-bold mb-2 neon-text">DERIV RECORDER</h1>
+            <p className="text-neon-cyan text-sm tracking-widest">SERVER TIME DIGIT DATA</p>
           </div>
 
           <div className="space-y-4 mb-6">
@@ -61,7 +61,7 @@ export const WelcomeScreen = ({ onConnect }: WelcomeScreenProps) => {
               />
             </label>
             <label className="block">
-              <span className="block text-neon-cyan text-xs mb-2 tracking-wider">API TOKEN</span>
+              <span className="block text-neon-cyan text-xs mb-2 tracking-wider">API TOKEN OPTIONAL</span>
               <input
                 type="password"
                 value={apiToken}
@@ -82,7 +82,7 @@ export const WelcomeScreen = ({ onConnect }: WelcomeScreenProps) => {
           <button
             type="button"
             onClick={handleConnect}
-            disabled={loading || !appId.trim() || !apiToken.trim()}
+            disabled={loading || !appId.trim()}
             className="w-full py-3 px-6 rounded-lg font-bold text-space-900 bg-gradient-to-r from-neon-blue to-neon-cyan disabled:opacity-50 transition flex items-center justify-center gap-2"
           >
             {loading ? (

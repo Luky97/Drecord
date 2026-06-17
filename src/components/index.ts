@@ -1,5 +1,5 @@
 export * from './WelcomeScreen'
 export * from './Header'
 export * from './LiveTickStream'
-export * from './DCircleEvenOddStrategy'
+export * from './ScannerDashboard'
 export * from './ErrorBoundary'

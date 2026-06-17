@@ -1,7 +1,6 @@
 import React from 'react'
 import { useStore } from '@store/index'
-import { formatBalance } from '@utils/formatting'
-import { WifiOff, Wifi } from 'lucide-react'
+import { Clock, Database, WifiOff, Wifi } from 'lucide-react'
 import { SUPPORTED_MARKETS } from '../utils/strategy'
 
 interface HeaderProps {
@@ -12,10 +11,7 @@ export const Header: React.FC<HeaderProps> = ({ onMarketChange }) => {
   const accountInfo = useStore((state) => state.accountInfo)
   const connectionHealth = useStore((state) => state.connectionHealth)
   const currentMarket = useStore((state) => state.currentMarket)
-  const serverTime = useStore((state) => state.dCircleEvenOdd.serverTime)
-  const tradeLocked = useStore(
-    (state) => state.dCircleEvenOdd.hasOpenContract || state.dCircleEvenOdd.placingTrade
-  )
+  const recorder = useStore((state) => state.recorder)
 
   const handleMarketChange = (market: string) => {
     onMarketChange(market)
@@ -37,18 +33,19 @@ export const Header: React.FC<HeaderProps> = ({ onMarketChange }) => {
   return (
     <div className="glass-glow rounded-2xl p-6 border border-neon-blue/20 mb-6">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        {/* Account Balance */}
+        {/* App Mode */}
         <div className="p-4 rounded-xl bg-space-700/50 border border-neon-cyan/20">
-          <p className="text-neon-cyan text-xs mb-1 tracking-wider">BALANCE</p>
-          <p className="text-2xl font-bold neon-text-cyan">
-            ${formatBalance(accountInfo.balance)}
-          </p>
-          <p className="text-gray-400 text-xs mt-1">{accountInfo.currency || 'USD'}</p>
+          <p className="text-neon-cyan text-xs mb-1 tracking-wider">MODE</p>
+          <div className="flex items-center gap-2">
+            <Database className="text-neon-cyan" size={20} />
+            <p className="text-xl font-bold neon-text-cyan">RECORDER ONLY</p>
+          </div>
+          <p className="text-gray-400 text-xs mt-1">Data recording only</p>
         </div>
 
-        {/* Account Type */}
+        {/* Login */}
         <div className="p-4 rounded-xl bg-space-700/50 border border-neon-purple/20">
-          <p className="text-neon-purple text-xs mb-1 tracking-wider">ACCOUNT: {accountInfo.loginId}</p>
+          <p className="text-neon-purple text-xs mb-1 tracking-wider">DERIV SESSION</p>
           <div className="flex items-center gap-2">
             <div
               className={`w-3 h-3 rounded-full ${
@@ -57,6 +54,7 @@ export const Header: React.FC<HeaderProps> = ({ onMarketChange }) => {
             ></div>
             <p className="text-xl font-bold text-neon-purple">{accountInfo.accountType}</p>
           </div>
+          <p className="text-gray-400 text-xs mt-1">{accountInfo.loginId || 'Public tick stream'}</p>
         </div>
 
         {/* Connection Status */}
@@ -84,7 +82,11 @@ export const Header: React.FC<HeaderProps> = ({ onMarketChange }) => {
         {/* Deriv Server Time */}
         <div className="p-4 rounded-xl bg-space-700/50 border border-neon-blue/20">
           <p className="text-neon-blue text-xs mb-1 tracking-wider">DERIV SERVER TIME UTC</p>
-          <p className="text-2xl font-bold neon-text font-mono">{serverTime}</p>
+          <div className="flex items-center gap-2">
+            <Clock className="text-neon-blue" size={20} />
+            <p className="text-2xl font-bold neon-text font-mono">{recorder.serverTime}</p>
+          </div>
+          <p className="text-gray-400 text-xs mt-1">{recorder.serverDate}</p>
         </div>
       </div>
 
@@ -96,12 +98,11 @@ export const Header: React.FC<HeaderProps> = ({ onMarketChange }) => {
             <button
               key={market.symbol}
               onClick={() => handleMarketChange(market.symbol)}
-              disabled={tradeLocked}
               className={`py-3 px-4 rounded-lg font-bold transition ${
                 currentMarket === market.symbol
                   ? 'bg-gradient-to-r from-neon-blue to-neon-cyan text-space-900 shadow-neon-blue'
                   : 'bg-space-700/50 border border-neon-blue/20 text-neon-blue hover:border-neon-blue/50'
-              } ${tradeLocked ? 'opacity-50 cursor-not-allowed' : ''}`}
+              }`}
             >
               {market.symbol}
             </button>

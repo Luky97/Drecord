@@ -2,19 +2,13 @@ import { create } from 'zustand'
 import type {
   AccountInfo,
   ConnectionHealth,
-  DCircleEvenOddState,
   DerivApiConfig,
+  RecorderState,
   Tick,
+  TickRecord,
 } from '../types'
-import {
-  DEFAULT_DCIRCLE_CONFIG,
-  RiskManager,
-  SCAN_MARKETS,
-  createEmptyMarketAnalysis,
-  type DCircleTradeLog,
-  type MarketAnalysis,
-  type SetupLog,
-} from '../strategies/dCircleEvenOddStrategy'
+import { RECORDER_MARKETS } from '../recorder/tickRecorder'
+import { createEmptyMatrix, updateMatrix } from '../recorder/summaryAnalyzer'
 
 interface StoreState {
   accountInfo: AccountInfo
@@ -34,20 +28,17 @@ interface StoreState {
   currentMarket: string
   setCurrentMarket: (market: string) => void
 
-  dCircleEvenOdd: DCircleEvenOddState
-  updateDCircleEvenOdd: (partial: Partial<DCircleEvenOddState>) => void
-  setDCircleAutoTrade: (enabled: boolean) => void
-  updateDCircleServerTime: (epoch: number) => void
-  updateMarketAnalysis: (symbol: string, analysis: MarketAnalysis) => void
-  toggleScanMarket: (symbol: string) => void
-  addSetupLog: (log: SetupLog) => void
-  manualStopDCircle: () => void
-  resetSelectedMarketAnalysis: (symbol: string) => void
-  resetAllMarketAnalysis: () => void
-  resetDCircleTradeHistory: () => void
-  markDCircleTradeOpen: (contractId: string, contractType: DCircleTradeLog['contractType'], symbol: string) => void
-  applyDCircleTradeResult: (trade: DCircleTradeLog) => void
-  resetDCircleSessionProfit: () => void
+  recorder: RecorderState
+  setRecorderStatus: (status: RecorderState['status'], errorMessage?: string | null) => void
+  setRecorderServerTime: (epoch: number, serverDate: string, serverTime: string) => void
+  setRecorderLastTick: (tick: Tick) => void
+  toggleRecorderMarket: (symbol: string) => void
+  setAllRecorderMarkets: (enabled: boolean) => void
+  startScan: () => string
+  stopScan: () => void
+  resetRecords: () => void
+  resetMarketRecords: (market: string) => void
+  addRecord: (record: TickRecord) => boolean
 
   showWelcomeScreen: boolean
   setShowWelcomeScreen: (show: boolean) => void
@@ -72,62 +63,76 @@ const initialConnectionHealth: ConnectionHealth = {
   staleReason: null,
 }
 
-const formatServerTime = (epoch: number) =>
-  new Date(epoch * 1000).toISOString().slice(11, 19)
+const createSessionId = () => `scan-${Date.now()}`
 
-const createInitialMarkets = () =>
-  SCAN_MARKETS.reduce<Record<string, MarketAnalysis>>((markets, symbol) => {
-    markets[symbol] = createEmptyMarketAnalysis(symbol)
-    return markets
+const createInitialPerMarketMatrix = () =>
+  RECORDER_MARKETS.reduce<Record<string, number[][]>>((matrices, market) => {
+    matrices[market] = createEmptyMatrix()
+    return matrices
   }, {})
 
-const createInitialDCircleState = (): DCircleEvenOddState => ({
-  analysisEnabled: true,
-  autoTradeEnabled: false,
-  manualStop: false,
-  botState: 'SCANNING',
-  phase: 'SCANNING',
-  selectedMarkets: [...SCAN_MARKETS],
-  markets: createInitialMarkets(),
-  bestMarket: null,
-  bestMarketScore: -5,
-  bestSetup: null,
-  currentDigit: null,
+const createInitialRecordsPerMarket = () =>
+  RECORDER_MARKETS.reduce<Record<string, number>>((counts, market) => {
+    counts[market] = 0
+    return counts
+  }, {})
+
+const createInitialRecorderState = (): RecorderState => ({
+  status: 'DISCONNECTED',
+  scanning: false,
+  selectedMarkets: [...RECORDER_MARKETS],
+  scanSessionId: null,
+  records: [],
+  recordKeys: {},
+  nextSequence: 1,
+  totalRecords: 0,
+  recordsPerMarket: createInitialRecordsPerMarket(),
+  overallMatrix: createEmptyMatrix(),
+  perMarketMatrix: createInitialPerMarketMatrix(),
+  serverDate: '--',
   serverTime: '--:--:--',
   serverEpoch: null,
-  globalTradeOpen: false,
-  hasOpenContract: false,
-  placingTrade: false,
-  openContractId: null,
-  lastContractType: null,
-  lastTradeResult: null,
-  initialStake: 1,
-  currentStake: 1,
-  martingaleEnabled: true,
-  martingaleMultiplier: 2,
-  martingaleStep: 0,
-  maxMartingaleSteps: 5,
-  takeProfit: 10,
-  stopLoss: 10,
-  contractDuration: 1,
-  sessionProfit: 0,
-  totalProfit: 0,
-  totalWins: 0,
-  totalLosses: 0,
-  totalTrades: 0,
-  consecutiveWins: 0,
-  consecutiveLosses: 0,
-  stopAfterConsecutiveWins: 3,
-  stopAfterConsecutiveLosses: 3,
-  currentSetupDetected: false,
-  status: 'ANALYSIS RUNNING - AUTO TRADE OFF',
-  stopReason: null,
-  config: DEFAULT_DCIRCLE_CONFIG,
-  setupLogs: [],
-  tradeLogs: [],
+  lastRecord: null,
+  lastReceivedMarket: null,
+  lastQuote: null,
+  lastTickDigit: null,
+  lastSecond: null,
+  lastSecondLastDigit: null,
+  errorMessage: null,
 })
 
-export const useStore = create<StoreState>((set) => ({
+const rebuildRecorderAfterFilter = (state: RecorderState, records: TickRecord[]): RecorderState => {
+  const rebuilt = createInitialRecorderState()
+  const recordKeys: Record<string, true> = {}
+  let overallMatrix = createEmptyMatrix()
+  const perMarketMatrix = createInitialPerMarketMatrix()
+  const recordsPerMarket = createInitialRecordsPerMarket()
+
+  for (const record of records) {
+    const key = `${record.market}|${record.epoch}|${record.quote}`
+    recordKeys[key] = true
+    overallMatrix = updateMatrix(overallMatrix, record.second_last_digit, record.tick_last_digit)
+    perMarketMatrix[record.market] = updateMatrix(
+      perMarketMatrix[record.market] ?? createEmptyMatrix(),
+      record.second_last_digit,
+      record.tick_last_digit
+    )
+    recordsPerMarket[record.market] = (recordsPerMarket[record.market] ?? 0) + 1
+  }
+
+  return {
+    ...state,
+    records,
+    recordKeys,
+    totalRecords: records.length,
+    recordsPerMarket,
+    overallMatrix,
+    perMarketMatrix,
+    lastRecord: records[0] ?? null,
+  }
+}
+
+export const useStore = create<StoreState>((set, get) => ({
   accountInfo: initialAccountInfo,
   setAccountInfo: (info) => set((state) => ({ accountInfo: { ...state.accountInfo, ...info } })),
   connectionHealth: initialConnectionHealth,
@@ -159,260 +164,145 @@ export const useStore = create<StoreState>((set) => ({
   currentMarket: '1HZ100V',
   setCurrentMarket: (market) => set({ currentMarket: market, ticks: [], liveTick: null }),
 
-  dCircleEvenOdd: createInitialDCircleState(),
-  updateDCircleEvenOdd: (partial) =>
+  recorder: createInitialRecorderState(),
+  setRecorderStatus: (status, errorMessage = null) =>
     set((state) => ({
-      dCircleEvenOdd: {
-        ...state.dCircleEvenOdd,
-        ...partial,
+      recorder: {
+        ...state.recorder,
+        status,
+        errorMessage,
       },
     })),
-  setDCircleAutoTrade: (enabled) =>
+  setRecorderServerTime: (epoch, serverDate, serverTime) =>
     set((state) => ({
-      dCircleEvenOdd: {
-        ...state.dCircleEvenOdd,
-        autoTradeEnabled: enabled,
-        manualStop: enabled ? false : state.dCircleEvenOdd.manualStop,
-        botState: enabled ? 'SCANNING' : state.dCircleEvenOdd.botState,
-        stopReason: enabled ? null : state.dCircleEvenOdd.stopReason,
-        phase: enabled ? 'SCANNING' : state.dCircleEvenOdd.phase,
-        status: enabled ? 'AUTO TRADE ON - WAITING FOR D-CIRCLE SETUP' : 'ANALYSIS RUNNING - AUTO TRADE OFF',
-      },
-    })),
-  updateDCircleServerTime: (epoch) =>
-    set((state) => ({
-      dCircleEvenOdd: {
-        ...state.dCircleEvenOdd,
+      recorder: {
+        ...state.recorder,
         serverEpoch: epoch,
-        serverTime: formatServerTime(epoch),
+        serverDate,
+        serverTime,
       },
     })),
-  updateMarketAnalysis: (symbol, analysis) =>
+  setRecorderLastTick: (tick) =>
     set((state) => ({
-      dCircleEvenOdd: {
-        ...state.dCircleEvenOdd,
-        markets: {
-          ...state.dCircleEvenOdd.markets,
-          [symbol]: analysis,
-        },
-        currentDigit: analysis.lastDigit,
+      recorder: {
+        ...state.recorder,
+        lastReceivedMarket: tick.symbol,
+        lastQuote: tick.price,
+        lastTickDigit: tick.lastDigit,
       },
     })),
-  toggleScanMarket: (symbol) =>
+  toggleRecorderMarket: (symbol) =>
     set((state) => {
-      const selected = state.dCircleEvenOdd.selectedMarkets.includes(symbol)
-        ? state.dCircleEvenOdd.selectedMarkets.filter((item) => item !== symbol)
-        : [...state.dCircleEvenOdd.selectedMarkets, symbol]
-      return {
-        dCircleEvenOdd: {
-          ...state.dCircleEvenOdd,
-          selectedMarkets: selected,
-          markets: {
-            ...state.dCircleEvenOdd.markets,
-            [symbol]: {
-              ...(state.dCircleEvenOdd.markets[symbol] ?? createEmptyMarketAnalysis(symbol)),
-              enabled: selected.includes(symbol),
-            },
-          },
-        },
-      }
-    }),
-  addSetupLog: (log) =>
-    set((state) => ({
-      dCircleEvenOdd: {
-        ...state.dCircleEvenOdd,
-        setupLogs: [log, ...state.dCircleEvenOdd.setupLogs].slice(0, 500),
-      },
-    })),
-  manualStopDCircle: () =>
-    set((state) => {
-      console.log('D-CIRCLE MANUAL STOP')
-      return {
-        dCircleEvenOdd: {
-          ...state.dCircleEvenOdd,
-          autoTradeEnabled: false,
-          manualStop: true,
-          botState: 'MANUAL_STOPPED',
-          status: 'MANUAL_STOPPED',
-          stopReason: 'Manual Stop',
-          placingTrade: false,
-        },
-      }
-    }),
-  resetSelectedMarketAnalysis: (symbol) =>
-    set((state) => {
-      console.log('D-CIRCLE RESET MARKET:', symbol)
-      const markets = {
-        ...state.dCircleEvenOdd.markets,
-        [symbol]: createEmptyMarketAnalysis(symbol),
-      }
-      return {
-        ticks: symbol === state.currentMarket ? [] : state.ticks,
-        liveTick: symbol === state.currentMarket ? null : state.liveTick,
-        dCircleEvenOdd: {
-          ...state.dCircleEvenOdd,
-          phase: 'SCANNING',
-          botState: state.dCircleEvenOdd.autoTradeEnabled ? 'SCANNING' : state.dCircleEvenOdd.botState,
-          markets,
-          bestMarket: state.dCircleEvenOdd.bestMarket === symbol ? null : state.dCircleEvenOdd.bestMarket,
-          bestSetup: state.dCircleEvenOdd.bestSetup?.symbol === symbol ? null : state.dCircleEvenOdd.bestSetup,
-          bestMarketScore: state.dCircleEvenOdd.bestMarket === symbol ? -5 : state.dCircleEvenOdd.bestMarketScore,
-          status: `RESET MARKET ${symbol} - COLLECTING FRESH TICKS`,
-        },
-      }
-    }),
-  resetAllMarketAnalysis: () =>
-    set((state) => {
-      console.log('D-CIRCLE RESET ALL MARKETS')
-      return {
-        ticks: [],
-        liveTick: null,
-        dCircleEvenOdd: {
-          ...state.dCircleEvenOdd,
-          phase: 'SCANNING',
-          botState: state.dCircleEvenOdd.autoTradeEnabled ? 'SCANNING' : state.dCircleEvenOdd.botState,
-          markets: createInitialMarkets(),
-          bestMarket: null,
-          bestMarketScore: -5,
-          bestSetup: null,
-          currentDigit: null,
-          currentSetupDetected: false,
-          status: 'RESET ALL MARKETS - COLLECTING FRESH 1000 TICKS',
-        },
-      }
-    }),
-  resetDCircleTradeHistory: () =>
-    set((state) => {
-      console.log('D-CIRCLE TRADE HISTORY RESET')
-      return {
-        dCircleEvenOdd: {
-          ...state.dCircleEvenOdd,
-          totalTrades: 0,
-          totalWins: 0,
-          totalLosses: 0,
-          consecutiveWins: 0,
-          consecutiveLosses: 0,
-          lastTradeResult: null,
-          tradeLogs: [],
-          status: 'TRADE HISTORY RESET - ANALYSIS CONTINUES',
-        },
-      }
-    }),
-  markDCircleTradeOpen: (contractId, contractType, symbol) =>
-    set((state) => ({
-      dCircleEvenOdd: {
-        ...state.dCircleEvenOdd,
-        placingTrade: false,
-        hasOpenContract: true,
-        globalTradeOpen: true,
-        openContractId: contractId,
-        lastContractType: contractType,
-        bestMarket: symbol,
-        botState: 'TRADING',
-        status: `CONTRACT OPEN ${contractType} ${symbol}`,
-      },
-    })),
-  applyDCircleTradeResult: (trade) =>
-    set((state) => {
-      const previous = state.dCircleEvenOdd
-      const isWin = trade.result === 'WIN'
-      const isLoss = trade.result === 'LOSS'
-      const sessionProfit = Number((previous.sessionProfit + trade.profit).toFixed(2))
-      const consecutiveWins = isWin ? previous.consecutiveWins + 1 : 0
-      const consecutiveLosses = isLoss ? previous.consecutiveLosses + 1 : 0
-      const takeProfitReached = sessionProfit >= previous.takeProfit
-      const stopLossReached = sessionProfit <= -Math.abs(previous.stopLoss)
-      const consecutiveLossesReached =
-        previous.stopAfterConsecutiveLosses > 0 &&
-        consecutiveLosses >= previous.stopAfterConsecutiveLosses
-      const consecutiveWinsReached =
-        previous.stopAfterConsecutiveWins > 0 &&
-        consecutiveWins >= previous.stopAfterConsecutiveWins
-      const maxStepsReached = isLoss && previous.martingaleStep >= previous.maxMartingaleSteps
-      const nextStake = isWin
-        ? previous.initialStake
-        : isLoss && previous.martingaleEnabled && !maxStepsReached
-          ? RiskManager.nextStake(
-              previous.currentStake,
-              previous.initialStake,
-              previous.martingaleMultiplier,
-              previous.martingaleEnabled
-            )
-          : previous.initialStake
-      const nextPhase = isLoss ? previous.phase : 'RUN_BOT_ON_EVEN'
-      const shouldStop =
-        previous.manualStop ||
-        stopLossReached ||
-        takeProfitReached ||
-        consecutiveLossesReached ||
-        consecutiveWinsReached
-      const stopState = previous.manualStop
-        ? 'MANUAL_STOPPED'
-        : stopLossReached
-          ? 'STOPPED_BY_STOP_LOSS'
-          : takeProfitReached
-            ? 'STOPPED_BY_TAKE_PROFIT'
-            : consecutiveLossesReached
-              ? 'STOPPED_BY_THREE_CONSECUTIVE_LOSSES'
-              : consecutiveWinsReached
-                ? 'STOPPED_BY_THREE_CONSECUTIVE_WINS'
-                : null
-      const stopReason = previous.manualStop
-        ? 'Manual Stop'
-        : stopLossReached
-          ? 'Stop Loss reached'
-          : takeProfitReached
-            ? 'Take Profit reached'
-            : consecutiveLossesReached
-              ? 'Auto Trade stopped after 3 consecutive losses.'
-              : consecutiveWinsReached
-                ? 'Auto Trade stopped after 3 consecutive wins.'
-                : null
-      const status = stopReason ?? (previous.autoTradeEnabled ? `CONTINUING AUTO TRADE - PHASE ${nextPhase}` : 'ANALYSIS RUNNING - AUTO TRADE OFF')
+      const selectedMarkets = state.recorder.selectedMarkets.includes(symbol)
+        ? state.recorder.selectedMarkets.filter((market) => market !== symbol)
+        : [...state.recorder.selectedMarkets, symbol]
 
       return {
-        dCircleEvenOdd: {
-          ...previous,
-          autoTradeEnabled: shouldStop ? false : previous.autoTradeEnabled,
-          botState: stopState ?? (previous.autoTradeEnabled ? 'SCANNING' : previous.botState),
-          phase: shouldStop ? 'STOPPED' : nextPhase,
-          hasOpenContract: false,
-          globalTradeOpen: false,
-          placingTrade: false,
-          openContractId: null,
-          sessionProfit,
-          totalProfit: Number((previous.totalProfit + trade.profit).toFixed(2)),
-          totalTrades: previous.totalTrades + 1,
-          totalWins: previous.totalWins + (isWin ? 1 : 0),
-          totalLosses: previous.totalLosses + (isLoss ? 1 : 0),
-          consecutiveWins,
-          consecutiveLosses,
-          martingaleStep: isLoss && previous.martingaleEnabled && !maxStepsReached ? previous.martingaleStep + 1 : 0,
-          currentStake: nextStake,
-          lastTradeResult: trade.result,
-          stopReason,
-          status,
-          tradeLogs: [trade, ...previous.tradeLogs].slice(0, 500),
+        recorder: {
+          ...state.recorder,
+          selectedMarkets,
         },
       }
     }),
-  resetDCircleSessionProfit: () =>
+  setAllRecorderMarkets: (enabled) =>
+    set((state) => ({
+      recorder: {
+        ...state.recorder,
+        selectedMarkets: enabled ? [...RECORDER_MARKETS] : [],
+      },
+    })),
+  startScan: () => {
+    const scanSessionId = createSessionId()
+    set((state) => ({
+      recorder: {
+        ...state.recorder,
+        status: 'SCANNING',
+        scanning: true,
+        scanSessionId,
+        records: [],
+        recordKeys: {},
+        nextSequence: 1,
+        totalRecords: 0,
+        recordsPerMarket: createInitialRecordsPerMarket(),
+        overallMatrix: createEmptyMatrix(),
+        perMarketMatrix: createInitialPerMarketMatrix(),
+        lastRecord: null,
+        errorMessage: null,
+      },
+    }))
+    return scanSessionId
+  },
+  stopScan: () =>
+    set((state) => ({
+      recorder: {
+        ...state.recorder,
+        status: 'STOPPED',
+        scanning: false,
+      },
+    })),
+  resetRecords: () =>
+    set((state) => ({
+      ticks: [],
+      liveTick: null,
+      recorder: {
+        ...createInitialRecorderState(),
+        status: state.connectionHealth.websocketStatus === 'connected' ? 'CONNECTED' : 'DISCONNECTED',
+        selectedMarkets: state.recorder.selectedMarkets,
+        serverDate: state.recorder.serverDate,
+        serverTime: state.recorder.serverTime,
+        serverEpoch: state.recorder.serverEpoch,
+      },
+    })),
+  resetMarketRecords: (market) =>
     set((state) => {
-      console.log('D-CIRCLE SESSION P/L RESET')
+      const records = state.recorder.records.filter((record) => record.market !== market)
       return {
-        dCircleEvenOdd: {
-          ...state.dCircleEvenOdd,
-          currentStake: state.dCircleEvenOdd.initialStake,
-          martingaleStep: 0,
-          sessionProfit: 0,
-          totalProfit: 0,
-          stopReason: null,
-          status: state.dCircleEvenOdd.autoTradeEnabled
-            ? 'AUTO TRADE ON - WAITING FOR D-CIRCLE SETUP'
-            : 'ANALYSIS RUNNING - AUTO TRADE OFF',
-        },
+        ticks: market === state.currentMarket ? [] : state.ticks,
+        liveTick: market === state.currentMarket ? null : state.liveTick,
+        recorder: rebuildRecorderAfterFilter(state.recorder, records),
       }
     }),
+  addRecord: (record) => {
+    const key = `${record.market}|${record.epoch}|${record.quote}`
+    if (get().recorder.recordKeys[key]) return false
+
+    set((state) => {
+      const perMarketMatrix = {
+        ...state.recorder.perMarketMatrix,
+        [record.market]: updateMatrix(
+          state.recorder.perMarketMatrix[record.market] ?? createEmptyMatrix(),
+          record.second_last_digit,
+          record.tick_last_digit
+        ),
+      }
+      return {
+        recorder: {
+          ...state.recorder,
+          records: [record, ...state.recorder.records],
+          recordKeys: { ...state.recorder.recordKeys, [key]: true },
+          nextSequence: state.recorder.nextSequence + 1,
+          totalRecords: state.recorder.totalRecords + 1,
+          recordsPerMarket: {
+            ...state.recorder.recordsPerMarket,
+            [record.market]: (state.recorder.recordsPerMarket[record.market] ?? 0) + 1,
+          },
+          overallMatrix: updateMatrix(
+            state.recorder.overallMatrix,
+            record.second_last_digit,
+            record.tick_last_digit
+          ),
+          perMarketMatrix,
+          lastRecord: record,
+          lastReceivedMarket: record.market,
+          lastQuote: record.quote,
+          lastTickDigit: record.tick_last_digit,
+          lastSecond: record.second,
+          lastSecondLastDigit: record.second_last_digit,
+        },
+      }
+    })
+    return true
+  },
 
   showWelcomeScreen: true,
   setShowWelcomeScreen: (show) => set({ showWelcomeScreen: show }),
@@ -424,7 +314,7 @@ export const useStore = create<StoreState>((set) => ({
       ticks: [],
       liveTick: null,
       currentMarket: '1HZ100V',
-      dCircleEvenOdd: createInitialDCircleState(),
+      recorder: createInitialRecorderState(),
       showWelcomeScreen: true,
     }),
 }))

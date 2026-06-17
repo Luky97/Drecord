@@ -1,13 +1,3 @@
-import type {
-  DCircleConfig,
-  DCircleBotState,
-  DCircleContractType,
-  DCirclePhase,
-  DCircleTradeLog,
-  MarketAnalysis,
-  SetupLog,
-} from '../strategies/dCircleEvenOddStrategy'
-
 export type AccountMode = 'DEMO' | 'REAL'
 
 export interface SupportedMarket {
@@ -17,7 +7,7 @@ export interface SupportedMarket {
 
 export interface Tick {
   id: number
-  price: number | string
+  price: string
   lastDigit: number
   timestamp: Date
   epochTime: number
@@ -35,7 +25,7 @@ export interface AccountInfo {
 
 export interface DerivApiConfig {
   appId: string
-  apiToken: string
+  apiToken?: string
 }
 
 export interface ConnectionHealth {
@@ -47,48 +37,76 @@ export interface ConnectionHealth {
   staleReason: string | null
 }
 
-export interface DCircleEvenOddState {
-  analysisEnabled: boolean
-  autoTradeEnabled: boolean
-  manualStop: boolean
-  botState: DCircleBotState
-  phase: DCirclePhase
+export type RecorderStatus = 'DISCONNECTED' | 'CONNECTED' | 'SCANNING' | 'STOPPED' | 'RECONNECTING' | 'ERROR'
+
+export type DigitMatrix = number[][]
+
+export interface TickRecord {
+  record_id: string
+  market: string
+  epoch: number
+  server_date: string
+  server_time_full: string
+  hour: number
+  minute: number
+  second: number
+  second_last_digit: number
+  quote: string
+  tick_last_digit: number
+  scan_session_id: string
+  recorded_sequence_number: number
+  recorded_at_local_time: string
+}
+
+export interface PercentageCell {
+  tick_last_digit: number
+  count: number
+  percentage: number
+}
+
+export interface PercentageRow {
+  second_last_digit: number
+  percentages: PercentageCell[]
+}
+
+export interface HourSummaryRow {
+  market: string
+  hour: number
+  second_last_digit: number
+  tick_last_digit: number
+  count: number
+}
+
+export interface MinuteSecondSummaryRow {
+  market: string
+  hour: number
+  minute: number
+  second: number
+  second_last_digit: number
+  tick_last_digit: number
+  count: number
+}
+
+export interface RecorderState {
+  status: RecorderStatus
+  scanning: boolean
   selectedMarkets: string[]
-  markets: Record<string, MarketAnalysis>
-  bestMarket: string | null
-  bestMarketScore: number
-  bestSetup: MarketAnalysis | null
-  currentDigit: number | null
+  scanSessionId: string | null
+  records: TickRecord[]
+  recordKeys: Record<string, true>
+  nextSequence: number
+  totalRecords: number
+  recordsPerMarket: Record<string, number>
+  overallMatrix: DigitMatrix
+  perMarketMatrix: Record<string, DigitMatrix>
+  serverDate: string
   serverTime: string
   serverEpoch: number | null
-  globalTradeOpen: boolean
-  hasOpenContract: boolean
-  placingTrade: boolean
-  openContractId: string | null
-  lastContractType: DCircleContractType | null
-  lastTradeResult: DCircleTradeLog['result'] | null
-  initialStake: number
-  currentStake: number
-  martingaleEnabled: boolean
-  martingaleMultiplier: number
-  martingaleStep: number
-  maxMartingaleSteps: number
-  takeProfit: number
-  stopLoss: number
-  contractDuration: number
-  sessionProfit: number
-  totalProfit: number
-  totalWins: number
-  totalLosses: number
-  totalTrades: number
-  consecutiveWins: number
-  consecutiveLosses: number
-  stopAfterConsecutiveWins: number
-  stopAfterConsecutiveLosses: number
-  currentSetupDetected: boolean
-  status: string
-  stopReason: string | null
-  config: DCircleConfig
-  setupLogs: SetupLog[]
-  tradeLogs: DCircleTradeLog[]
+  lastRecord: TickRecord | null
+  lastReceivedMarket: string | null
+  lastQuote: string | null
+  lastTickDigit: number | null
+  lastSecond: number | null
+  lastSecondLastDigit: number | null
+  errorMessage: string | null
 }

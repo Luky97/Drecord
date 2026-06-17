@@ -1,37 +1,35 @@
 import { useEffect, useRef } from 'react'
 import { useStore } from '@store/index'
 import {
-  DCircleEvenOddStrategy,
   ErrorBoundary,
   Header,
   LiveTickStream,
+  ScannerDashboard,
   WelcomeScreen,
 } from '@components/index'
-import DerivWebSocketService from '@api/DerivWebSocketService'
+import DerivWebSocketClient from '@api/DerivWebSocketClient'
 
 function App() {
   const showWelcomeScreen = useStore((state) => state.showWelcomeScreen)
   const setCurrentMarket = useStore((state) => state.setCurrentMarket)
-  const serviceRef = useRef<DerivWebSocketService | null>(null)
+  const serviceRef = useRef<DerivWebSocketClient | null>(null)
 
-  const handleConnect = (service: DerivWebSocketService) => {
+  const handleConnect = (service: DerivWebSocketClient) => {
     serviceRef.current = service
   }
 
   const handleMarketChange = (market: string) => {
-    const strategy = useStore.getState().dCircleEvenOdd
-    if (strategy.hasOpenContract || strategy.placingTrade) return
     setCurrentMarket(market)
   }
 
   useEffect(() => {
     const handleOffline = () => {
-      useStore.getState().setDCircleAutoTrade(false)
       useStore.getState().setConnectionHealth({
         websocketStatus: 'disconnected',
         isStale: true,
         staleReason: 'browser_offline',
       })
+      useStore.getState().setRecorderStatus('DISCONNECTED')
     }
 
     const handleOnline = () => {
@@ -68,7 +66,7 @@ function App() {
         <div className="max-w-7xl mx-auto">
           <Header onMarketChange={handleMarketChange} />
           <LiveTickStream />
-          <DCircleEvenOddStrategy />
+          <ScannerDashboard service={serviceRef.current} />
         </div>
       </div>
     </ErrorBoundary>
